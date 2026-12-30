@@ -279,11 +279,35 @@ def test_upsert_replaces_same_slug():
     assert out[0]["pubDate"] == "2026-06-01T12:00:00+00:00"
 
 
-def test_upsert_caps_to_most_recent():
-    existing = [_entry(f"e{i:03d}", f"2026-01-01T00:00:{i % 60:02d}+00:00") for i in range(250)]
-    out = render.upsert_manifest(existing, _entry("newest", "2027-01-01T00:00:00+00:00"), cap=200)
-    assert len(out) == 200
+def test_upsert_never_evicts_an_existing_entry():
+    # #124: the manifest is a public RSS catalog. Shipping into a 200-entry manifest
+    # must yield 201, with the oldest (the June 1 debut) still present.
+    existing = [
+        _entry(f"e{i:03d}", f"2026-06-01T{i // 60:02d}:{i % 60:02d}:00+00:00") for i in range(200)
+    ]
+    out = render.upsert_manifest(existing, _entry("newest", "2027-01-02T12:00:00+00:00"))
+    assert len(out) == 201
     assert out[0]["slug"] == "newest"
+    assert {e["slug"] for e in existing} <= {e["slug"] for e in out}
+
+
+def test_upsert_keeps_every_entry_far_past_the_old_cap():
+    existing = [_entry(f"e{i:04d}", "2026-01-01T00:00:00+00:00") for i in range(1000)]
+    out = render.upsert_manifest(existing, _entry("newest", "2027-01-01T00:00:00+00:00"))
+    assert len(out) == 1001
+
+
+def test_upsert_takes_no_cap_argument():
+    # A cap parameter is the bug's shape; keep it from coming back as a default.
+    import inspect
+
+    assert list(inspect.signature(render.upsert_manifest).parameters) == ["entries", "entry"]
+
+
+def test_manifest_warn_ceiling_has_headroom_over_the_live_catalog():
+    # 1,089,685 bytes for 198 entries measured 2026-12-30. The ceiling must sit well
+    # above today's size or every run warns, and below where a 10 s fetch is at risk.
+    assert 3 * 1_089_685 < render.MANIFEST_WARN_BYTES <= 10_000_000
 
 
 def test_upsert_tolerates_bad_pubdate():
@@ -552,6 +576,50 @@ def test_publish_appends_to_existing_manifest(monkeypatch, tmp_path):
     assert status == render.R2_PUBLISHED
     manifest = json.loads(s3.objects["manifest.json"])
     assert [e["slug"] for e in manifest] == ["daily-digest-june-1-2026", "older"]
+
+
+def test_publish_into_a_full_manifest_keeps_the_oldest_episode(monkeypatch, tmp_path, capsys):
+    """#124 end to end: a 200-entry live manifest gains the new episode and keeps
+    every existing entry byte-for-byte, the oldest included, in one PUT."""
+    existing = [
+        {
+            "slug": f"daily-digest-old-{i:03d}",
+            "pubDate": f"2026-05-{1 + i // 10:02d}T{i % 10:02d}:00:00+00:00",
+            "title": f"Old {i}",
+            "mp3_url": f"https://a.test/daily-digest-old-{i:03d}.mp3",
+        }
+        for i in range(200)
+    ]
+    s3 = FakeS3(manifest=existing)
+    _configured(monkeypatch, tmp_path, s3)
+    status = render.maybe_publish_r2(
+        {"r2_bucket": "b", "r2_public_base_url": "https://a.test"},
+        **_publish_kwargs(tmp_path),
+    )
+    assert status == render.R2_PUBLISHED
+    manifest = json.loads(s3.objects["manifest.json"])
+    assert len(manifest) == 201
+    assert manifest[0]["slug"] == "daily-digest-june-1-2026"
+    by_slug = {e["slug"]: e for e in manifest}
+    for e in existing:
+        assert by_slug[e["slug"]] == e  # identity and audio link untouched
+    assert s3.put_order.count("manifest.json") == 1
+    assert "WARNING" not in capsys.readouterr().err
+
+
+def test_publish_over_the_byte_ceiling_warns_and_still_drops_nothing(monkeypatch, tmp_path, capsys):
+    existing = [{"slug": "older", "pubDate": "2026-05-01T12:00:00+00:00", "title": "Older"}]
+    s3 = FakeS3(manifest=existing)
+    _configured(monkeypatch, tmp_path, s3)
+    monkeypatch.setattr(render, "MANIFEST_WARN_BYTES", 10)
+    status = render.maybe_publish_r2(
+        {"r2_bucket": "b", "r2_public_base_url": "https://a.test"},
+        **_publish_kwargs(tmp_path),
+    )
+    assert status == render.R2_PUBLISHED
+    assert len(json.loads(s3.objects["manifest.json"])) == 2
+    err = capsys.readouterr().err
+    assert "WARNING" in err and "#124" in err and "Nothing was dropped" in err
 
 
 def test_publish_key_is_unchanged_when_the_title_changes(monkeypatch, tmp_path):
