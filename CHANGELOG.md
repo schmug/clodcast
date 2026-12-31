@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 This file is generated from conventional commits by [git-cliff](https://git-cliff.org).
 
+## [0.1.19](https://github.com/schmug/clodcast/compare/v0.1.18...v0.1.19) (2026-12-31)
+
+
+### Features
+
+* **tts:** register voxcpm2, zonos2, chatterbox and higgs engines for evaluation ([#260](https://github.com/schmug/clodcast/issues/260)) ([74e7781](https://github.com/schmug/clodcast/commit/74e77812619768e710c1048d516e03985caccabd))
+
+
+### Bug Fixes
+
+* **r2:** never evict feed manifest entries; bound bytes instead ([#124](https://github.com/schmug/clodcast/issues/124)) ([#280](https://github.com/schmug/clodcast/issues/280)) ([d0e7be0](https://github.com/schmug/clodcast/commit/d0e7be08cd88b33a2b5e3593f6683578d68ff161))
+* **syw:** exclude writer-unreadable openai.com cross-posts ([#245](https://github.com/schmug/clodcast/issues/245)) ([#249](https://github.com/schmug/clodcast/issues/249)) ([c8cb7b0](https://github.com/schmug/clodcast/commit/c8cb7b06cd1501f0fc0b79fbea30882238dfec03))
+
 ## [0.1.18](https://github.com/schmug/clodcast/compare/v0.1.17...v0.1.18) (2026-09-26)
 
 
