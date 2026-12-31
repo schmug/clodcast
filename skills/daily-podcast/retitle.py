@@ -35,8 +35,8 @@ Design, and what each piece is guarding against:
   - assert_title_only is the gate on the write: a manifest that fails the consumer's
     episodeSchema empties the ENTIRE public feed, silently. Only `title` may differ,
     and the slug sequence may not move.
-  - It deliberately does NOT route through render.upsert_manifest: that re-sorts and
-    caps to 200 entries (#124), which is right for adding one episode and wrong for
+  - It deliberately does NOT route through render.upsert_manifest: that re-sorts
+    newest-first, which is right for adding one episode and wrong for
     rewriting in place.
   - Dry run is the DEFAULT. `--apply` is the opt-in, `--only` is the canary.
 

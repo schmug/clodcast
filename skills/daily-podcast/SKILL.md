@@ -789,7 +789,9 @@ Cloudflare R2 bucket:
 
 - `<bucket>/<slug>.mp3` — the episode audio (publicly fetchable at `r2_public_base_url`)
 - `<bucket>/<slug>.jpg` — the cover (best-effort)
-- `<bucket>/manifest.json` — a newest-first array of episode entries, capped at 200,
+- `<bucket>/manifest.json` — a newest-first array of every episode entry ever shipped
+  (never capped or evicted, #124: each entry is a public RSS `<item>`; a warning is
+  logged past `MANIFEST_WARN_BYTES`, ~6 MB, and nothing is dropped),
   conforming to cortech.online's `episodeSchema`. [cortech.online](https://github.com/schmug/cortech.online)
   reads this at build time and renders `/podcast/` plus an iTunes RSS feed at
   `/podcast/rss.xml`.

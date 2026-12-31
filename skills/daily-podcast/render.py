@@ -5013,18 +5013,35 @@ def _parse_pubdate(s: Any) -> dt.datetime:
     return d if d.tzinfo else d.replace(tzinfo=dt.timezone.utc)
 
 
-def upsert_manifest(
-    entries: list[dict[str, Any]], entry: dict[str, Any], cap: int = 200
-) -> list[dict[str, Any]]:
-    """Insert `entry`, replacing any existing entry with the same slug, sort
-    newest-first by pubDate, and cap to the most recent `cap`. Pure; the atomic PUT
-    happens in the caller. Newest-first + cap keeps the consumer's build-time fetch
-    bounded (issue #33)."""
+# The manifest is a public podcast catalog, not a page: cortech.online maps every
+# entry to an RSS <item>, and the RSS feed is the source for a public Spotify show.
+# So the publisher NEVER evicts an entry (#124). It used to cap at the 200 newest
+# (#33, when the manifest only backed a web page), which would have silently pulled
+# the oldest episode out of the public show on every ship from the 201st on.
+#
+# What stays bounded instead is BYTES, because the consumer's build fetches the
+# whole object under a 10 s timeout and degrades to an EMPTY feed if it can't
+# (cortech.online src/lib/episodes.ts). Measured 2026-12-30: 1,089,685 bytes for
+# 198 entries, ~5.5 KB each, so this ceiling is roughly four more years of daily
+# episodes. Crossing it does NOT drop anything and does NOT fail the ship -- an
+# episode that ships with a warning beats one that doesn't ship. It logs a warning
+# that names #124, which is the signal to split feed retention from the page fetch
+# (paging the manifest, or slimming per-entry chapters) before the fetch is at risk.
+MANIFEST_WARN_BYTES = 6_000_000
+
+
+def upsert_manifest(entries: list[dict[str, Any]], entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """Insert `entry`, replacing any existing entry with the same slug, and sort
+    newest-first by pubDate. Pure; the atomic PUT happens in the caller.
+
+    Never drops an entry other than the one being replaced (#124): every published
+    episode keeps its slug, guid and mp3_url in the public feed. Newest-first is kept
+    for the consumer, which sorts defensively anyway."""
     slug = entry.get("slug")
     kept = [e for e in entries if isinstance(e, dict) and e.get("slug") != slug]
     kept.append(entry)
     kept.sort(key=lambda e: _parse_pubdate(e.get("pubDate", "")), reverse=True)
-    return kept[:cap]
+    return kept
 
 
 def _load_r2_secrets() -> dict[str, str]:
@@ -5268,15 +5285,22 @@ def maybe_publish_r2(
         # manifest.json. Absent key -> "manifest.json", byte-identical to before.
         manifest_key = manifest.get("r2_manifest_name") or "manifest.json"
         entries = upsert_manifest(_r2_get_manifest(client, cfg["bucket"], manifest_key), entry)
+        body = json.dumps(entries, indent=2).encode()
         _r2_put(
             client,
             cfg["bucket"],
             manifest_key,
-            json.dumps(entries, indent=2).encode(),
+            body,
             "application/json",
             cache_control="no-cache",
         )
-        log(f"[r2] published {mp3_url} (manifest now {len(entries)} entries)")
+        log(f"[r2] published {mp3_url} (manifest now {len(entries)} entries, {len(body):,} bytes)")
+        if len(body) > MANIFEST_WARN_BYTES:
+            log(
+                f"[r2] WARNING: {manifest_key} is {len(body):,} bytes, over the "
+                f"{MANIFEST_WARN_BYTES:,}-byte ceiling (#124). Nothing was dropped; "
+                "split feed retention from the site's build-time fetch before it times out."
+            )
 
         hook = resolve_pages_hook_url(config)
         if hook:
